@@ -68,7 +68,7 @@ impl WatchfaceApp {
 
     pub fn init(&mut self, hal: &mut dyn BoardHal) {
         // Precompute all 60 circular bezel tick endpoints once at boot (zero per-frame cost!)
-        for i in 0..60 {
+        for (i, tick) in self.ticks.iter_mut().enumerate() {
             let deg_x16 = (i as i32) * 6 * 16; // 6 degrees per minute tick
             let major = i % 5 == 0;
             let cardinal = i % 15 == 0;
@@ -82,7 +82,7 @@ impl WatchfaceApp {
             };
             let (x0, y0) = clock_point(CX, CY, r_inner, deg_x16);
             let (x1, y1) = clock_point(CX, CY, r_outer, deg_x16);
-            self.ticks[i] = TickSegment {
+            *tick = TickSegment {
                 x0: x0 as i16,
                 y0: y0 as i16,
                 x1: x1 as i16,

@@ -92,6 +92,14 @@ cargo build --target wasm32-unknown-unknown --profile release-guest
 espsim gui --wasm target/wasm32-unknown-unknown/release-guest/amide_esp_os.wasm
 ```
 
+### Run on Android (Real Accelerometer, Gyroscope & Touch)
+Test AmideOS (Spirit Level, Marble Labyrinth, Pedometer, Wi-Fi HTTP bridge, Watchface) on a real Android phone using `espsim`'s native Android runner:
+```bash
+cargo build --target wasm32-unknown-unknown --profile release-guest
+../espemulator/scripts/run-android.sh --wasm "$PWD/target/wasm32-unknown-unknown/release-guest/amide_esp_os.wasm"
+```
+For fast iteration after editing AmideOS, pass `--hot-reload` to push the updated `.wasm` without rebuilding the APK.
+
 ### Run Deterministic 60 FPS Verification Suite
 ```bash
 espsim run \
