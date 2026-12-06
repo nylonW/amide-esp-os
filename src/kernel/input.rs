@@ -38,6 +38,8 @@ pub struct TouchFrame {
 
 pub struct InputManager {
     touch_down: bool,
+    active_touch_id: u8,
+    suppress_until_lift: bool,
     was_dragged: bool,
     start_x: i16,
     start_y: i16,
@@ -51,6 +53,8 @@ impl InputManager {
     pub const fn new() -> Self {
         Self {
             touch_down: false,
+            active_touch_id: 0,
+            suppress_until_lift: false,
             was_dragged: false,
             start_x: 0,
             start_y: 0,
@@ -61,19 +65,51 @@ impl InputManager {
         }
     }
 
+    /// Cancel any in-progress touch gesture (e.g. upon screen navigation) and suppress
+    /// further touch events until all fingers are lifted so stale taps cannot replay.
+    pub fn cancel_active_gesture(&mut self) {
+        if self.touch_down {
+            self.suppress_until_lift = true;
+        }
+        self.touch_down = false;
+        self.was_dragged = false;
+        self.smooth_vx = 0.0;
+        self.smooth_vy = 0.0;
+    }
+
     pub fn poll(&mut self, touch: TouchState, buttons: ButtonState) -> TouchFrame {
         let mut frame = TouchFrame::default();
+        let primary = touch.primary();
 
+        // Hardware button transitions cancel any in-flight touch gesture first so a finger
+        // lifting on the next frame cannot emit a stale Tap on the newly opened screen!
         if buttons.boot_just_pressed {
+            if primary.is_some() {
+                self.suppress_until_lift = true;
+            }
+            self.touch_down = false;
+            self.was_dragged = false;
+            self.smooth_vx = 0.0;
+            self.smooth_vy = 0.0;
             frame.event = InputEvent::BootPressed;
             return frame;
         }
         if buttons.pwr_just_pressed {
+            if primary.is_some() {
+                self.suppress_until_lift = true;
+            }
+            self.touch_down = false;
+            self.was_dragged = false;
+            self.smooth_vx = 0.0;
+            self.smooth_vy = 0.0;
             frame.event = InputEvent::PwrPressed;
             return frame;
         }
 
-        if let Some(pt) = touch.primary() {
+        if let Some(pt) = primary {
+            if self.suppress_until_lift {
+                return frame;
+            }
             let tx = pt.x as i16;
             let ty = pt.y as i16;
             frame.is_down = true;
@@ -82,9 +118,17 @@ impl InputManager {
 
             if !self.touch_down {
                 self.touch_down = true;
+                self.active_touch_id = pt.id;
                 self.was_dragged = false;
                 self.start_x = tx;
                 self.start_y = ty;
+                self.last_x = tx;
+                self.last_y = ty;
+                self.smooth_vx = 0.0;
+                self.smooth_vy = 0.0;
+            } else if pt.id != self.active_touch_id {
+                // Primary pointer changed to a different finger: re-anchor cleanly without jump!
+                self.active_touch_id = pt.id;
                 self.last_x = tx;
                 self.last_y = ty;
                 self.smooth_vx = 0.0;
@@ -105,6 +149,7 @@ impl InputManager {
             }
             frame
         } else {
+            self.suppress_until_lift = false;
             if self.touch_down {
                 self.touch_down = false;
                 let dx = self.last_x - self.start_x;

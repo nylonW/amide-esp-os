@@ -89,6 +89,16 @@ impl TimerApp {
         }
     }
 
+    /// Advance background countdown expiry regardless of which screen is currently active.
+    pub fn tick_background(&mut self, svc: &SystemServices, hal: &mut dyn BoardHal) {
+        if self.cd_running && svc.now_us >= self.cd_end_us {
+            self.cd_running = false;
+            self.cd_rem_us = 0;
+            self.cd_finished = true;
+            hal.log_str("[timer] Countdown finished!");
+        }
+    }
+
     pub fn update(
         &mut self,
         touch: TouchFrame,
@@ -96,14 +106,7 @@ impl TimerApp {
         hal: &mut dyn BoardHal,
     ) -> TimerAction {
         let now = svc.now_us;
-
-        // Check countdown completion live
-        if self.cd_running && now >= self.cd_end_us {
-            self.cd_running = false;
-            self.cd_rem_us = 0;
-            self.cd_finished = true;
-            hal.log_str("[timer] Countdown finished!");
-        }
+        self.tick_background(svc, hal);
 
         match touch.event {
             InputEvent::SwipeRight | InputEvent::BootPressed => {

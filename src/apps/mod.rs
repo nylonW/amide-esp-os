@@ -78,13 +78,23 @@ impl AppManager {
         let _ = self.launcher.update(TouchFrame::default(), svc);
     }
 
-    pub fn update(&mut self, touch: TouchFrame, svc: &SystemServices, hal: &mut dyn BoardHal) {
+    /// Dispatch touch/button input to the active app. Returns `true` if a brightness change
+    /// was requested by Settings (so the kernel stays the single owner of display dim/brightness).
+    pub fn update(
+        &mut self,
+        touch: TouchFrame,
+        svc: &SystemServices,
+        hal: &mut dyn BoardHal,
+    ) -> bool {
+        // Always tick background timers so countdown expiry happens right at the deadline!
+        self.timer.tick_background(svc, hal);
+
         match self.screen {
             ActiveScreen::Watchface => {
                 if matches!(touch.event, InputEvent::BootPressed | InputEvent::SwipeUp) {
                     self.return_to_launcher(svc, hal);
                     hal.log_str("[os] Opened Apple Watch Honeycomb Menu");
-                    return;
+                    return false;
                 }
                 self.watchface.update(touch.event, svc, hal);
             }
@@ -93,7 +103,7 @@ impl AppManager {
                     self.screen = ActiveScreen::Watchface;
                     hal.set_debug_label("AmideOS · Watchface");
                     self.watchface.update(InputEvent::None, svc, hal);
-                    return;
+                    return false;
                 }
                 if let Some(app) = self.launcher.update(touch, svc) {
                     match app {
@@ -146,6 +156,7 @@ impl AppManager {
                     hal.set_debug_label("AmideOS · Wi-Fi");
                     hal.log_str("[os] Opened Wi-Fi Network Manager");
                 }
+                SettingsAction::BrightnessChanged(_) => return true,
                 SettingsAction::None => {}
             },
             ActiveScreen::Wifi => match self.wifi.update(touch, svc, hal) {
@@ -172,6 +183,7 @@ impl AppManager {
                 LabyrinthAction::None => {}
             },
         }
+        false
     }
 
     pub fn render_strip(&self, canvas: &mut StripCanvas<'_>, svc: &SystemServices) {

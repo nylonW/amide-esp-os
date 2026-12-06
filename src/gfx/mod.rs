@@ -14,30 +14,51 @@ use waveshare_175c_hal::BoardHal;
 
 pub const STRIP_H: usize = 32;
 const STRIP_BYTES: usize = (DISPLAY_WIDTH as usize) * STRIP_H * 2;
+const NUM_STRIPS: usize = (DISPLAY_HEIGHT as usize).div_ceil(STRIP_H); // 15 strips
+
+#[derive(Clone, Copy)]
+struct StripWindow {
+    y0: u16,
+    h: u16,
+    min_x: u16,
+    w: u16,
+}
+
+impl StripWindow {
+    const fn empty() -> Self {
+        Self {
+            y0: 0,
+            h: 0,
+            min_x: 0,
+            w: 0,
+        }
+    }
+}
 
 pub struct StripCompositor {
     strips: [[u8; STRIP_BYTES]; 2],
+    windows: [StripWindow; NUM_STRIPS],
+    windows_ready: bool,
 }
 
 impl StripCompositor {
     pub const fn new() -> Self {
         Self {
             strips: [[0u8; STRIP_BYTES]; 2],
+            windows: [StripWindow::empty(); NUM_STRIPS],
+            windows_ready: false,
         }
     }
 
-    /// Render a complete 466×466 frame band-by-band with circular clipping & async ping-pong DMA.
-    pub fn render_frame<F>(&mut self, hal: &mut dyn BoardHal, mut draw_strip: F)
-    where
-        F: FnMut(&mut StripCanvas<'_>),
-    {
-        let mut strip_idx = 0usize;
+    /// Precompute the 15 tight even-aligned circular strip windows once at boot.
+    pub fn init(&mut self) {
         let mut y0: u16 = 0;
-
-        while y0 < DISPLAY_HEIGHT {
+        for win in &mut self.windows {
+            if y0 >= DISPLAY_HEIGHT {
+                *win = StripWindow::empty();
+                continue;
+            }
             let h = (DISPLAY_HEIGHT - y0).min(STRIP_H as u16);
-
-            // Tight even-aligned horizontal span covering the circular viewport for this band
             let (mut min_x, mut max_x) = (DISPLAY_WIDTH, 0u16);
             for dy in 0..h {
                 let (lx0, lx1) = circle_row_span_even(y0 + dy);
@@ -48,30 +69,53 @@ impl StripCompositor {
                     max_x = lx1;
                 }
             }
-            if max_x <= min_x {
-                y0 += h;
+            let w = max_x.saturating_sub(min_x);
+            *win = StripWindow { y0, h, min_x, w };
+            y0 += h;
+        }
+        self.windows_ready = true;
+    }
+
+    /// Render a complete 466×466 frame band-by-band with circular clipping & async ping-pong DMA.
+    pub fn render_frame<F>(&mut self, hal: &mut dyn BoardHal, mut draw_strip: F)
+    where
+        F: FnMut(&mut StripCanvas<'_>),
+    {
+        if !self.windows_ready {
+            self.init();
+        }
+        let mut strip_idx = 0usize;
+
+        for win in self.windows {
+            if win.w == 0 || win.h == 0 {
                 continue;
             }
 
-            let w = max_x - min_x;
-            let byte_len = (w as usize) * (h as usize) * 2;
+            let byte_len = (win.w as usize) * (win.h as usize) * 2;
             let buf = &mut self.strips[strip_idx][..byte_len];
 
             {
                 let mut canvas = StripCanvas {
                     buf,
-                    x0: min_x as i32,
-                    y0: y0 as i32,
-                    w: w as i32,
-                    h: h as i32,
+                    x0: win.min_x as i32,
+                    y0: win.y0 as i32,
+                    w: win.w as i32,
+                    h: win.h as i32,
                 };
                 draw_strip(&mut canvas);
             }
 
             // Stream asynchronously from Internal SRAM while Core 0 renders the other ping-pong buffer!
-            hal.display_flush_rect(min_x, y0, w, h, buf, MemoryRegion::InternalSram, true);
+            hal.display_flush_rect(
+                win.min_x,
+                win.y0,
+                win.w,
+                win.h,
+                buf,
+                MemoryRegion::InternalSram,
+                true,
+            );
             strip_idx ^= 1;
-            y0 += h;
         }
 
         hal.display_wait_dma_done();
@@ -105,6 +149,7 @@ impl<'a> StripCanvas<'a> {
     }
 
     /// Ultra-fast 32-bit word fill of the entire strip (~1.5 Xtensa cycles/pixel).
+    /// Falls back cleanly to pixel-pair writes if the backing slice starts on an odd byte address.
     #[inline]
     pub fn clear(&mut self, rgb565_col: u16) {
         if rgb565_col == 0 {
@@ -113,6 +158,13 @@ impl<'a> StripCanvas<'a> {
             return;
         }
         let be = rgb565_col.to_be_bytes();
+        if !(self.buf.as_ptr() as usize).is_multiple_of(2) {
+            for px in self.buf.as_chunks_mut::<2>().0 {
+                px[0] = be[0];
+                px[1] = be[1];
+            }
+            return;
+        }
         let pair = u32::from_ne_bytes([be[0], be[1], be[0], be[1]]);
         let (prefix, words, suffix) = unsafe { self.buf.align_to_mut::<u32>() };
         for b in prefix.as_chunks_mut::<2>().0 {

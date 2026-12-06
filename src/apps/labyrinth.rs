@@ -189,7 +189,7 @@ const LEVELS: [LevelDef; 3] = [
             SpokeWall {
                 r0: 136.0,
                 r1: 176.0,
-                deg: 350,
+                deg: 215,
             },
             SpokeWall {
                 r0: 96.0,
@@ -459,10 +459,20 @@ impl LabyrinthApp {
         let dx = self.bx - px;
         let dy = self.by - py;
         let d2 = dx * dx + dy * dy;
-        if d2 < min_sep * min_sep && d2 > 0.0001 {
+        if d2 < min_sep * min_sep {
             let d = fast_sqrt_f32(d2);
-            let nx = dx / d;
-            let ny = dy / d;
+            let (nx, ny) = if d > 0.01 {
+                (dx / d, dy / d)
+            } else {
+                // Near-zero contact: derive safe unit normal from incoming velocity or fallback axis
+                let v2 = self.vx * self.vx + self.vy * self.vy;
+                let v = fast_sqrt_f32(v2);
+                if v > 0.01 {
+                    (-self.vx / v, -self.vy / v)
+                } else {
+                    (0.0, -1.0)
+                }
+            };
             self.bx = px + nx * min_sep;
             self.by = py + ny * min_sep;
             let vn = self.vx * nx + self.vy * ny;
@@ -635,6 +645,11 @@ fn fast_sqrt_f32(v: f32) -> f32 {
     if v <= 0.0 {
         return 0.0;
     }
-    let scaled = (v * 256.0) as u32;
-    (isqrt_u32(scaled) as f32) * (1.0 / 16.0)
+    if v < 65_000.0 {
+        let scaled = (v * 65_536.0) as u32;
+        (isqrt_u32(scaled) as f32) * (1.0 / 256.0)
+    } else {
+        let scaled = (v * 256.0) as u32;
+        (isqrt_u32(scaled) as f32) * (1.0 / 16.0)
+    }
 }

@@ -38,7 +38,8 @@ pub struct SystemServices {
     pub step_pulse: u8,
 
     last_time_us: u64,
-    last_rtc_sec: u8,
+    last_hw_rtc_sec: u8,
+    last_rtc_day: u8,
     sec_anchor_us: u64,
     imu_mag_lp: f32,
     step_cooldown: u8,
@@ -88,14 +89,14 @@ impl SystemServices {
             frame_count: 0,
             fps_x10: 600,
             now_us: 0,
-            // Realistic daily watch baseline; real QMI8658 IMU step peaks increment live on top!
-            steps: 3420,
+            steps: 0,
             session_steps: 0,
-            active_kcal: 215,
-            active_min: 19,
+            active_kcal: 0,
+            active_min: 0,
             step_pulse: 0,
             last_time_us: 0,
-            last_rtc_sec: 0,
+            last_hw_rtc_sec: 0,
+            last_rtc_day: 0,
             sec_anchor_us: 0,
             imu_mag_lp: 1.0,
             step_cooldown: 0,
@@ -109,7 +110,8 @@ impl SystemServices {
         self.last_time_us = now;
         self.sec_anchor_us = now;
         self.rtc = hal.rtc_read();
-        self.last_rtc_sec = self.rtc.second;
+        self.last_hw_rtc_sec = self.rtc.second;
+        self.last_rtc_day = self.rtc.day;
         self.pmic = hal.pmic_read();
         self.imu_raw = hal.imu_read();
     }
@@ -141,6 +143,10 @@ impl SystemServices {
         if self.step_pulse > 0 {
             self.step_pulse -= 1;
         }
+        // Rearm hysteresis independently of cooldown so falling edges during cooldown aren't missed
+        if dyn_delta < 0.08 {
+            self.step_above = false;
+        }
         if self.step_cooldown > 0 {
             self.step_cooldown -= 1;
         } else if dyn_delta > 0.32 && !self.step_above {
@@ -155,33 +161,40 @@ impl SystemServices {
             if self.steps.is_multiple_of(110) {
                 self.active_min = self.active_min.saturating_add(1);
             }
-        } else if dyn_delta < 0.08 {
-            self.step_above = false;
         }
 
         // Poll slow I2C peripherals (RTC & PMIC) at ~2 Hz (every 30 frames) to protect 60 FPS!
         if self.frame_count.is_multiple_of(30) {
-            self.rtc = hal.rtc_read();
-            if self.rtc.second != self.last_rtc_sec {
-                self.last_rtc_sec = self.rtc.second;
+            let hw_rtc = hal.rtc_read();
+            if hw_rtc.day != self.last_rtc_day && self.last_rtc_day != 0 {
+                // New calendar day: reset daily activity counters cleanly
+                self.steps = 0;
+                self.active_kcal = 0;
+                self.active_min = 0;
+            }
+            self.last_rtc_day = hw_rtc.day;
+            if hw_rtc.second != self.last_hw_rtc_sec {
+                self.last_hw_rtc_sec = hw_rtc.second;
                 self.sec_anchor_us = now;
             }
+            self.rtc = hw_rtc;
             self.pmic = hal.pmic_read();
         }
 
         // Derive continuous 0..999 sub-second millisecond counter for silky 60 Hz sweep!
         let elapsed_since_sec = now.saturating_sub(self.sec_anchor_us);
-        let extra_secs = (elapsed_since_sec / 1_000_000) as u8;
+        let extra_secs = elapsed_since_sec / 1_000_000;
         if extra_secs > 0 {
-            self.sec_anchor_us += (extra_secs as u64) * 1_000_000;
-            // Keep smooth visual second advance between 2 Hz RTC polls
-            let next_sec = self.rtc.second.wrapping_add(extra_secs);
+            self.sec_anchor_us = self.sec_anchor_us.saturating_add(extra_secs * 1_000_000);
+            let next_sec = (self.rtc.second as u64).saturating_add(extra_secs);
             if next_sec >= 60 {
-                self.rtc = hal.rtc_read();
-                self.last_rtc_sec = self.rtc.second;
+                let hw_rtc = hal.rtc_read();
+                self.last_hw_rtc_sec = hw_rtc.second;
+                self.last_rtc_day = hw_rtc.day;
+                self.rtc = hw_rtc;
             } else {
-                self.rtc.second = next_sec;
-                self.last_rtc_sec = next_sec;
+                // Visual prediction only — keep `last_hw_rtc_sec` untouched so hardware sync works!
+                self.rtc.second = next_sec as u8;
             }
         }
         let rem_us = now.saturating_sub(self.sec_anchor_us);

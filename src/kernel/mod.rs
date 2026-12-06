@@ -31,15 +31,25 @@ impl AmideKernel {
         }
     }
 
+    fn apply_brightness(&self, hal: &mut dyn BoardHal) {
+        let br = if self.display_dimmed {
+            48
+        } else {
+            self.apps.settings.desired_brightness()
+        };
+        hal.display_set_brightness(br);
+    }
+
     pub fn boot(&mut self, hal: &mut dyn BoardHal) {
         hal.display_set_colmod(ColorMode::Rgb565);
-        hal.display_set_brightness(240);
+        self.apply_brightness(hal);
         hal.display_set_te_enabled(true);
 
-        // Accurate static SRAM telemetry (kernel + ping-pong strip buffers + stack reserve)
-        let sram_est = (core::mem::size_of::<Self>() + 24 * 1024) as u32;
+        // Accurate static SRAM telemetry (kernel + ping-pong strip buffers + 32 KB stack reserve)
+        let sram_est = (core::mem::size_of::<Self>() + 32 * 1024) as u32;
         hal.report_sram_usage(sram_est);
 
+        self.compositor.init();
         self.services.init(hal);
         self.apps.init(hal);
         hal.log_str("[amide-os] Micro-kernel booted (60 Hz AMOLED, Strip-DMA ready)");
@@ -51,14 +61,14 @@ impl AmideKernel {
         let btns = hal.buttons_read();
         let touch_frame = self.input.poll(touch, btns);
 
-        // PWR button toggles AMOLED low-power dim / wake
+        // PWR button toggles AMOLED low-power dim / wake using Settings' saved brightness!
         if matches!(touch_frame.event, input::InputEvent::PwrPressed) {
             self.display_dimmed = !self.display_dimmed;
-            hal.display_set_brightness(if self.display_dimmed { 72 } else { 240 });
+            self.apply_brightness(hal);
             hal.log_str(if self.display_dimmed {
                 "[amide-os] Display dimmed (low-power AOD brightness)"
             } else {
-                "[amide-os] Display awake (full brightness)"
+                "[amide-os] Display awake (restored saved brightness)"
             });
         }
 
@@ -66,7 +76,15 @@ impl AmideKernel {
         self.services.tick(hal);
 
         // 3. Dispatch touch & button events to active app / launcher
-        self.apps.update(touch_frame, &self.services, hal);
+        let prev_screen = self.apps.screen;
+        let brightness_changed = self.apps.update(touch_frame, &self.services, hal);
+        if brightness_changed {
+            self.display_dimmed = false;
+            self.apply_brightness(hal);
+        }
+        if self.apps.screen != prev_screen {
+            self.input.cancel_active_gesture();
+        }
 
         // 4. Sync to 60 Hz AMOLED TE VSync and render via ping-pong Internal SRAM strips!
         hal.display_wait_te();

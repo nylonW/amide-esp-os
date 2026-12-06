@@ -24,9 +24,13 @@ pub enum LevelAction {
 }
 
 pub struct LevelApp {
-    /// Optional surface calibration offset (`ZERO` tare).
-    cal_x: f32,
-    cal_y: f32,
+    /// Orthonormal 3D tare frame: `cal_n` = reference "up" gravity unit vector,
+    /// `cal_u` / `cal_v` = tangent plane axes (keeps 3D accuracy even on vertical walls!).
+    cal_n: [f32; 3],
+    cal_u: [f32; 3],
+    cal_v: [f32; 3],
+    /// Low-pass filtered 3D gravity vector in watch coordinates (`[-ax, ay, az]`).
+    filt_g: [f32; 3],
     tared: bool,
     /// Smoothly damped bubble screen offset (pixels from center).
     bx: f32,
@@ -40,8 +44,10 @@ pub struct LevelApp {
 impl LevelApp {
     pub const fn new() -> Self {
         Self {
-            cal_x: 0.0,
-            cal_y: 0.0,
+            cal_n: [0.0, 0.0, 1.0],
+            cal_u: [1.0, 0.0, 0.0],
+            cal_v: [0.0, 1.0, 0.0],
+            filt_g: [0.0, 0.0, 1.0],
             tared: false,
             bx: 0.0,
             by: 0.0,
@@ -52,7 +58,30 @@ impl LevelApp {
         }
     }
 
+    fn set_tare_from_gravity(&mut self, g: [f32; 3]) {
+        let n = normalize3(g);
+        // Pick a reference vector not parallel to `n` to construct tangent axes `u`, `v`
+        let ref_v = if n[1].abs() < 0.9 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [0.0, 0.0, -1.0]
+        };
+        let u = normalize3(cross3(ref_v, n));
+        let v = normalize3(cross3(n, u));
+        self.cal_n = n;
+        self.cal_u = u;
+        self.cal_v = v;
+        self.tared = true;
+    }
+
     pub fn update(&mut self, touch: TouchFrame, svc: &SystemServices) -> LevelAction {
+        // Low-pass filter full 3D gravity vector (`tilt_x = -ax`, `tilt_y = ay`, `z = az`)
+        let raw_g = normalize3([-svc.imu_raw.ax, svc.imu_raw.ay, svc.imu_raw.az]);
+        self.filt_g[0] += (raw_g[0] - self.filt_g[0]) * 0.25;
+        self.filt_g[1] += (raw_g[1] - self.filt_g[1]) * 0.25;
+        self.filt_g[2] += (raw_g[2] - self.filt_g[2]) * 0.25;
+        let g = normalize3(self.filt_g);
+
         match touch.event {
             InputEvent::SwipeRight | InputEvent::BootPressed => {
                 return LevelAction::BackToLauncher;
@@ -64,28 +93,32 @@ impl LevelApp {
                 }
                 if ty > 362 {
                     if self.tared {
-                        self.cal_x = 0.0;
-                        self.cal_y = 0.0;
+                        self.cal_n = [0.0, 0.0, 1.0];
+                        self.cal_u = [1.0, 0.0, 0.0];
+                        self.cal_v = [0.0, 1.0, 0.0];
                         self.tared = false;
                     } else {
-                        self.cal_x = svc.tilt_x;
-                        self.cal_y = svc.tilt_y;
-                        self.tared = true;
+                        self.set_tare_from_gravity(g);
                     }
                 }
             }
             _ => {}
         }
 
-        // Apply tare offset and clamp to [-1.0, 1.0]
-        let tx = (svc.tilt_x - self.cal_x).clamp(-1.0, 1.0);
-        let ty = (svc.tilt_y - self.cal_y).clamp(-1.0, 1.0);
+        // Project 3D gravity onto the tared orthonormal frame (accurate at any surface angle!)
+        let tx = dot3(g, self.cal_u).clamp(-1.0, 1.0);
+        let ty = dot3(g, self.cal_v).clamp(-1.0, 1.0);
+        let tz = dot3(g, self.cal_n).clamp(-1.0, 1.0);
 
-        // Pure-f32 asin approximation in degrees (zero f64, zero libm!)
+        // Pure-f32 asin / angle math (zero f64, zero libm!)
         let dx_f = asin_deg_f32(tx);
         let dy_f = asin_deg_f32(ty);
-        let mag = fast_sqrt_f32((tx * tx + ty * ty).min(1.0));
-        let total_f = asin_deg_f32(mag);
+        let sin_total = fast_sqrt_f32((tx * tx + ty * ty).min(1.0));
+        let total_f = if tz >= 0.0 {
+            asin_deg_f32(sin_total)
+        } else {
+            180.0 - asin_deg_f32(sin_total)
+        };
 
         self.deg_x = round_i32(dx_f);
         self.deg_y = round_i32(dy_f);
@@ -220,6 +253,31 @@ fn asin_deg_f32(x: f32) -> f32 {
     let poly = 1.570_728_8 + a * (-0.212_114_4 + a * (0.074_261_0 - a * 0.018_729_3));
     let rad = core::f32::consts::FRAC_PI_2 - s * poly;
     sign * rad * 57.295_78
+}
+
+#[inline]
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[inline]
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[inline]
+fn normalize3(v: [f32; 3]) -> [f32; 3] {
+    let m2 = dot3(v, v);
+    let m = fast_sqrt_f32(m2);
+    if m > 1e-4 {
+        [v[0] / m, v[1] / m, v[2] / m]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
 }
 
 #[inline]

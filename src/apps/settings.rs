@@ -29,6 +29,7 @@ pub enum SettingsAction {
     BackToLauncher,
     ToggleWatchStyle,
     OpenWifi,
+    BrightnessChanged(u8),
 }
 
 pub struct SettingsApp {
@@ -40,6 +41,16 @@ impl SettingsApp {
     pub const fn new() -> Self {
         Self {
             brightness_level: 2,
+        }
+    }
+
+    /// Configured active AMOLED brightness register value (`80` / `160` / `240`).
+    #[inline]
+    pub const fn desired_brightness(&self) -> u8 {
+        match self.brightness_level {
+            0 => 80,
+            1 => 160,
+            _ => 240,
         }
     }
 
@@ -66,13 +77,8 @@ impl SettingsApp {
                 if (ROW_X..=ROW_X + ROW_W).contains(&tx) {
                     if ty >= ROW_Y[0] && ty <= ROW_Y[0] + ROW_H {
                         self.brightness_level = (self.brightness_level + 1) % 3;
-                        let val = match self.brightness_level {
-                            0 => 80,
-                            1 => 160,
-                            _ => 240,
-                        };
-                        hal.display_set_brightness(val);
                         hal.log_str("[settings] AMOLED brightness updated");
+                        return SettingsAction::BrightnessChanged(self.desired_brightness());
                     } else if ty >= ROW_Y[1] && ty <= ROW_Y[1] + ROW_H {
                         return SettingsAction::ToggleWatchStyle;
                     } else if ty >= ROW_Y[2] && ty <= ROW_Y[2] + ROW_H {

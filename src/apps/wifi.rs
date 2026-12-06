@@ -22,6 +22,8 @@ const CX: i32 = DISPLAY_RADIUS as i32; // 233
 
 const MAX_APS: usize = 4;
 const MAX_SAVED: usize = 4;
+const MAX_SSID_LEN: usize = 32;
+const MAX_PASS_LEN: usize = 63; // IEEE 802.11i WPA2-PSK passphrase max length
 
 const ROW0_ALPHA: &[u8; 10] = b"QWERTYUIOP";
 const ROW1_ALPHA: &[u8; 9] = b"ASDFGHJKL";
@@ -47,9 +49,9 @@ enum WifiView {
 #[derive(Clone, Copy)]
 struct SavedNet {
     used: bool,
-    ssid: [u8; 32],
+    ssid: [u8; MAX_SSID_LEN],
     ssid_len: u8,
-    pass: [u8; 32],
+    pass: [u8; MAX_PASS_LEN],
     pass_len: u8,
 }
 
@@ -57,9 +59,9 @@ impl SavedNet {
     const fn empty() -> Self {
         Self {
             used: false,
-            ssid: [0; 32],
+            ssid: [0; MAX_SSID_LEN],
             ssid_len: 0,
-            pass: [0; 32],
+            pass: [0; MAX_PASS_LEN],
             pass_len: 0,
         }
     }
@@ -72,13 +74,21 @@ pub struct WifiApp {
     saved: [SavedNet; MAX_SAVED],
 
     // Active / target network credentials
-    connected_ssid: [u8; 32],
+    connected_ssid: [u8; MAX_SSID_LEN],
     connected_ssid_len: u8,
-    target_ssid: [u8; 32],
+    target_ssid: [u8; MAX_SSID_LEN],
     target_ssid_len: u8,
 
-    // On-screen keyboard buffer
-    kb_buf: [u8; 32],
+    // Pending credentials committed to `saved` ONLY once authentication succeeds
+    pending_ssid: [u8; MAX_SSID_LEN],
+    pending_ssid_len: u8,
+    pending_pass: [u8; MAX_PASS_LEN],
+    pending_pass_len: u8,
+    has_pending_creds: bool,
+    saw_connecting: bool,
+
+    // On-screen keyboard buffer (supports up to 63-byte WPA2 passphrases)
+    kb_buf: [u8; MAX_PASS_LEN],
     kb_len: usize,
     kb_uppercase: bool,
     kb_numbers: bool,
@@ -103,11 +113,17 @@ impl WifiApp {
             }; MAX_APS],
             ap_count: 0,
             saved: [SavedNet::empty(); MAX_SAVED],
-            connected_ssid: [0; 32],
+            connected_ssid: [0; MAX_SSID_LEN],
             connected_ssid_len: 0,
-            target_ssid: [0; 32],
+            target_ssid: [0; MAX_SSID_LEN],
             target_ssid_len: 0,
-            kb_buf: [0; 32],
+            pending_ssid: [0; MAX_SSID_LEN],
+            pending_ssid_len: 0,
+            pending_pass: [0; MAX_PASS_LEN],
+            pending_pass_len: 0,
+            has_pending_creds: false,
+            saw_connecting: false,
+            kb_buf: [0; MAX_PASS_LEN],
             kb_len: 0,
             kb_uppercase: false,
             kb_numbers: false,
@@ -151,8 +167,8 @@ impl WifiApp {
                 }
             }
         }
-        let sn = ssid.len().min(32);
-        let pn = pass.len().min(32);
+        let sn = ssid.len().min(MAX_SSID_LEN);
+        let pn = pass.len().min(MAX_PASS_LEN);
         self.saved[slot].used = true;
         self.saved[slot].ssid[..sn].copy_from_slice(&ssid[..sn]);
         self.saved[slot].ssid_len = sn as u8;
@@ -160,7 +176,15 @@ impl WifiApp {
         self.saved[slot].pass_len = pn as u8;
     }
 
-    fn find_saved_pass(&self, ssid: &[u8]) -> Option<([u8; 32], usize)> {
+    fn forget_network(&mut self, ssid: &[u8]) {
+        for s in &mut self.saved {
+            if s.used && &s.ssid[..s.ssid_len as usize] == ssid {
+                *s = SavedNet::empty();
+            }
+        }
+    }
+
+    fn find_saved_pass(&self, ssid: &[u8]) -> Option<([u8; MAX_PASS_LEN], usize)> {
         for s in &self.saved {
             if s.used && &s.ssid[..s.ssid_len as usize] == ssid {
                 return Some((s.pass, s.pass_len as usize));
@@ -170,15 +194,22 @@ impl WifiApp {
     }
 
     fn connect_with_creds(&mut self, ssid: &[u8], pass: &[u8], hal: &mut dyn BoardHal) {
-        let sn = ssid.len().min(32);
+        let sn = ssid.len().min(MAX_SSID_LEN);
+        let pn = pass.len().min(MAX_PASS_LEN);
         self.connected_ssid[..sn].copy_from_slice(&ssid[..sn]);
         self.connected_ssid_len = sn as u8;
-        self.save_network(&ssid[..sn], pass);
+        // Stage credentials as pending — only save once authentication actually succeeds!
+        self.pending_ssid[..sn].copy_from_slice(&ssid[..sn]);
+        self.pending_ssid_len = sn as u8;
+        self.pending_pass[..pn].copy_from_slice(&pass[..pn]);
+        self.pending_pass_len = pn as u8;
+        self.has_pending_creds = true;
+        self.saw_connecting = false;
         self.http_req_id = 0;
         self.net_msg_len = 0;
 
         let ssid_str = core::str::from_utf8(&ssid[..sn]).unwrap_or("WiFi");
-        let pass_str = core::str::from_utf8(pass).unwrap_or("");
+        let pass_str = core::str::from_utf8(&pass[..pn]).unwrap_or("");
         hal.wifi_connect(ssid_str, pass_str);
     }
 
@@ -188,6 +219,32 @@ impl WifiApp {
         svc: &SystemServices,
         hal: &mut dyn BoardHal,
     ) -> WifiAction {
+        // Commit pending credentials only upon confirmed connection; forget if rejected!
+        if self.has_pending_creds {
+            match svc.wifi_status.state {
+                WifiState::Connecting => {
+                    self.saw_connecting = true;
+                }
+                WifiState::Connected => {
+                    let sn = self.pending_ssid_len as usize;
+                    let pn = self.pending_pass_len as usize;
+                    let ssid_copy = self.pending_ssid;
+                    let pass_copy = self.pending_pass;
+                    self.save_network(&ssid_copy[..sn], &pass_copy[..pn]);
+                    self.has_pending_creds = false;
+                    self.saw_connecting = false;
+                }
+                WifiState::Idle | WifiState::Off if self.saw_connecting => {
+                    let sn = self.pending_ssid_len as usize;
+                    let ssid_copy = self.pending_ssid;
+                    self.forget_network(&ssid_copy[..sn]);
+                    self.has_pending_creds = false;
+                    self.saw_connecting = false;
+                }
+                _ => {}
+            }
+        }
+
         // Refresh discovered AP list periodically while radio is on
         if svc.wifi_on && svc.frame_count.is_multiple_of(12) {
             self.ap_count = hal.wifi_scan_results(&mut self.aps);
@@ -235,6 +292,7 @@ impl WifiApp {
                 HttpState::Pending => {}
                 HttpState::Idle => {
                     self.http_req_id = 0;
+                    self.net_msg_len = 0;
                 }
             }
         }
@@ -411,9 +469,9 @@ impl WifiApp {
                         match self.view {
                             WifiView::EnterSsid => {
                                 if self.kb_len > 0 {
-                                    self.target_ssid[..self.kb_len]
-                                        .copy_from_slice(&self.kb_buf[..self.kb_len]);
-                                    self.target_ssid_len = self.kb_len as u8;
+                                    let sn = self.kb_len.min(MAX_SSID_LEN);
+                                    self.target_ssid[..sn].copy_from_slice(&self.kb_buf[..sn]);
+                                    self.target_ssid_len = sn as u8;
                                     self.kb_len = 0;
                                     self.kb_uppercase = false;
                                     self.view = WifiView::EnterPass;
@@ -440,7 +498,12 @@ impl WifiApp {
 
     #[inline]
     fn push_key(&mut self, ch: u8) {
-        if self.kb_len >= self.kb_buf.len() {
+        let max_len = match self.view {
+            WifiView::EnterSsid => MAX_SSID_LEN,
+            WifiView::EnterPass => MAX_PASS_LEN,
+            WifiView::List => return,
+        };
+        if self.kb_len >= max_len {
             return;
         }
         let out = if !self.kb_numbers && !self.kb_uppercase && ch.is_ascii_uppercase() {
@@ -660,7 +723,14 @@ impl WifiApp {
             let start = self.kb_len.saturating_sub(max_vis);
             let slice = &self.kb_buf[start..self.kb_len];
             let n = slice.len();
-            disp[..n].copy_from_slice(slice);
+            if self.view == WifiView::EnterPass {
+                // Mask password characters as `*` so credentials are never shown in cleartext
+                for item in disp.iter_mut().take(n) {
+                    *item = b'*';
+                }
+            } else {
+                disp[..n].copy_from_slice(slice);
+            }
             let show_cursor = (svc.frame_count / 20).is_multiple_of(2);
             let total = if show_cursor && n < 21 {
                 disp[n] = b'_';
