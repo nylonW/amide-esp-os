@@ -169,17 +169,26 @@ pub fn draw_text(
             if mask == 0 {
                 continue;
             }
-            for sdy in 0..scale {
-                let py = y + (ry as i32) * scale + sdy;
-                if py < canvas.y0 || py >= canvas.y1() {
+            let py0 = y + (ry as i32) * scale;
+            let py1 = py0 + scale;
+            if py1 <= canvas.y0 || py0 >= canvas.y1() {
+                continue;
+            }
+            // Merge contiguous horizontal lit bits in this glyph row into clipped spans (`fill_hline`)
+            let mut rx = 0i32;
+            while rx < 5 {
+                if (mask & (1 << (4 - rx))) == 0 {
+                    rx += 1;
                     continue;
                 }
-                for rx in 0..5 {
-                    if (mask & (1 << (4 - rx))) != 0 {
-                        for sdx in 0..scale {
-                            canvas.set_px(gx + rx * scale + sdx, py, color);
-                        }
-                    }
+                let run_start = rx;
+                while rx < 5 && (mask & (1 << (4 - rx))) != 0 {
+                    rx += 1;
+                }
+                let sx0 = gx + run_start * scale;
+                let sx1 = gx + rx * scale;
+                for py in py0.max(canvas.y0)..py1.min(canvas.y1()) {
+                    canvas.fill_hline(sx0, sx1, py, color);
                 }
             }
         }

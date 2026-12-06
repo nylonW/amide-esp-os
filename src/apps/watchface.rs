@@ -8,7 +8,7 @@ use waveshare_175c_hal::hw::DISPLAY_RADIUS;
 use waveshare_175c_hal::BoardHal;
 
 use crate::gfx::draw::{draw_capsule_aa, fill_circle_aa, fill_rounded_rect, stroke_circle_aa};
-use crate::gfx::font::{draw_geometric_digit, draw_text_centered, fmt_2d};
+use crate::gfx::font::{draw_geometric_digit, draw_text_centered, fmt_2d, fmt_u32};
 use crate::gfx::math::clock_point;
 use crate::gfx::StripCanvas;
 use crate::kernel::input::InputEvent;
@@ -226,9 +226,20 @@ impl WatchfaceApp {
             col_hand_sec
         };
         stroke_circle_aa(canvas, bat_cx, bat_cy, 31, 2, bat_ring_col, 24);
-        let b2 = fmt_2d(svc.pmic.battery_pct.min(99));
-        let bat_txt = [b2[0], b2[1], b'%'];
-        draw_text_centered(canvas, bat_cx, bat_cy - 6, &bat_txt, 2, col_white);
+        let mut pct_buf = [0u8; 10];
+        let pct_s = fmt_u32(svc.pmic.battery_pct.min(100) as u32, &mut pct_buf);
+        let mut bat_txt = [b' '; 4];
+        let plen = pct_s.len().min(3);
+        bat_txt[..plen].copy_from_slice(&pct_s[..plen]);
+        bat_txt[plen] = b'%';
+        draw_text_centered(
+            canvas,
+            bat_cx,
+            bat_cy - 6,
+            &bat_txt[..plen + 1],
+            2,
+            col_white,
+        );
         draw_text_centered(canvas, bat_cx, bat_cy + 11, b"BAT", 1, col_dim_text);
 
         // 5. Bottom-Right Complication: Live 60 Hz 3D IMU Micro-Horizon
@@ -339,9 +350,14 @@ impl WatchfaceApp {
         draw_text_centered(canvas, CX, CY + 76, &s2, 3, col_dim);
 
         fill_rounded_rect(canvas, CX - 78, 356, 156, 30, 15, col_pill);
-        let b2 = fmt_2d(svc.pmic.battery_pct.min(99));
-        let status_txt = [b'B', b'A', b'T', b' ', b2[0], b2[1], b'%'];
-        draw_text_centered(canvas, CX - 12, 364, &status_txt, 2, col_mint);
+        let mut pct_buf = [0u8; 10];
+        let pct_s = fmt_u32(svc.pmic.battery_pct.min(100) as u32, &mut pct_buf);
+        let mut status_txt = [b' '; 8];
+        status_txt[..4].copy_from_slice(b"BAT ");
+        let plen = pct_s.len().min(3);
+        status_txt[4..4 + plen].copy_from_slice(&pct_s[..plen]);
+        status_txt[4 + plen] = b'%';
+        draw_text_centered(canvas, CX - 12, 364, &status_txt[..5 + plen], 2, col_mint);
 
         // Subtle radio / IMU indicator dot inside bottom capsule
         let dot_col = if svc.wifi_on {

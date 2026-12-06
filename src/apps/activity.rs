@@ -62,8 +62,14 @@ impl ActivityApp {
                     return ActivityAction::BackToLauncher;
                 }
                 if ty > 372 {
-                    // Cycle daily step goal (6K -> 8K -> 10K)
-                    self.goal_idx = (self.goal_idx + 1) % STEP_GOALS.len();
+                    if self.show_stats {
+                        // Bottom `RINGS` pill returns cleanly to the Triple Rings view!
+                        self.show_stats = false;
+                        self.anim_t = 0.25;
+                    } else {
+                        // Cycle daily step goal (6K -> 8K -> 10K)
+                        self.goal_idx = (self.goal_idx + 1) % STEP_GOALS.len();
+                    }
                 } else {
                     // Toggle Triple Rings <-> Detailed Stats view
                     self.show_stats = !self.show_stats;

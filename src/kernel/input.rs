@@ -192,3 +192,40 @@ impl Default for InputManager {
         Self::new()
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use waveshare_175c_hal::types::TouchPoint;
+
+    #[test]
+    fn boot_press_cancels_active_touch_and_prevents_stale_tap() {
+        let mut mgr = InputManager::new();
+        let down = TouchState {
+            count: 1,
+            points: [
+                TouchPoint {
+                    active: true,
+                    id: 1,
+                    x: 200,
+                    y: 200,
+                },
+                TouchPoint::default(),
+            ],
+        };
+        let _ = mgr.poll(down, ButtonState::default());
+
+        // Press BOOT while finger is still down
+        let boot = ButtonState {
+            boot_pressed: true,
+            boot_just_pressed: true,
+            ..Default::default()
+        };
+        let f_boot = mgr.poll(down, boot);
+        assert_eq!(f_boot.event, InputEvent::BootPressed);
+
+        // Next frame: finger lifts on new screen -> MUST NOT emit stale Tap!
+        let f_lift = mgr.poll(TouchState::default(), ButtonState::default());
+        assert_eq!(f_lift.event, InputEvent::None);
+    }
+}

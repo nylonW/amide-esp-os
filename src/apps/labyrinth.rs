@@ -204,24 +204,24 @@ const LEVELS: [LevelDef; 3] = [
         ],
         traps: &[
             TrapHole {
-                x: -135.0,
-                y: -78.0,
-                r: 12.0,
-            },
-            TrapHole {
-                x: 114.0,
-                y: 108.0,
-                r: 12.0,
-            },
-            TrapHole {
-                x: -64.0,
-                y: 94.0,
+                x: 66.0,
+                y: 141.0,
                 r: 11.0,
             },
             TrapHole {
-                x: 62.0,
-                y: -44.0,
+                x: -120.0,
+                y: 100.0,
                 r: 11.0,
+            },
+            TrapHole {
+                x: 66.0,
+                y: -95.0,
+                r: 11.0,
+            },
+            TrapHole {
+                x: -75.0,
+                y: -13.0,
+                r: 10.0,
             },
         ],
     },
@@ -651,5 +651,144 @@ fn fast_sqrt_f32(v: f32) -> f32 {
     } else {
         let scaled = (v * 256.0) as u32;
         (isqrt_u32(scaled) as f32) * (1.0 / 16.0)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    fn angle_in_arc(ang: f32, start: i16, sweep: i16) -> bool {
+        let mut rel = ang - (start as f32);
+        while rel < 0.0 {
+            rel += 360.0;
+        }
+        while rel >= 360.0 {
+            rel -= 360.0;
+        }
+        rel <= (sweep as f32)
+    }
+
+    fn point_is_free(lvl: &LevelDef, x: f32, y: f32) -> bool {
+        let r = (x * x + y * y).sqrt();
+        let min_sep = BALL_R + WALL_HT;
+        if r > R_ARENA - min_sep {
+            return false;
+        }
+        for trap in lvl.traps {
+            let dx = x - trap.x;
+            let dy = y - trap.y;
+            if dx * dx + dy * dy < (trap.r + 3.0) * (trap.r + 3.0) {
+                return false;
+            }
+        }
+        let ang = clock_angle_deg_f32(x, y);
+        for arc in lvl.arcs {
+            if (r - arc.radius).abs() < min_sep && angle_in_arc(ang, arc.start_deg, arc.sweep_deg) {
+                return false;
+            }
+            let (sx, sy) = clock_point(0, 0, arc.radius as i32, (arc.start_deg as i32) * 16);
+            let (ex, ey) = clock_point(
+                0,
+                0,
+                arc.radius as i32,
+                ((arc.start_deg + arc.sweep_deg) as i32) * 16,
+            );
+            if (x - sx as f32).hypot(y - sy as f32) < min_sep
+                || (x - ex as f32).hypot(y - ey as f32) < min_sep
+            {
+                return false;
+            }
+        }
+        for spoke in lvl.spokes {
+            let deg_x16 = (spoke.deg as i32) * 16;
+            let (p0x, p0y) = clock_point(0, 0, spoke.r0 as i32, deg_x16);
+            let (p1x, p1y) = clock_point(0, 0, spoke.r1 as i32, deg_x16);
+            let ax = p0x as f32;
+            let ay = p0y as f32;
+            let abx = (p1x - p0x) as f32;
+            let aby = (p1y - p0y) as f32;
+            let t = (((x - ax) * abx + (y - ay) * aby) / (abx * abx + aby * aby)).clamp(0.0, 1.0);
+            let cx = ax + abx * t;
+            let cy = ay + aby * t;
+            if (x - cx).hypot(y - cy) < min_sep {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn all_three_labyrinth_levels_are_solvable_with_full_marble_clearance() {
+        const STEP: i32 = 4;
+        const HALF: i32 = 46; // covers [-184, 184] in 4px grid
+        const GRID: usize = (HALF * 2 + 1) as usize;
+
+        for (idx, lvl) in LEVELS.iter().enumerate() {
+            let mut visited = std::vec![false; GRID * GRID];
+            let mut q = VecDeque::new();
+            let sx = ((lvl.start_x / STEP as f32).round() as i32 + HALF) as usize;
+            let sy = ((lvl.start_y / STEP as f32).round() as i32 + HALF) as usize;
+            assert!(
+                point_is_free(lvl, lvl.start_x, lvl.start_y),
+                "Level {} start overlaps wall/trap",
+                idx + 1
+            );
+            visited[sy * GRID + sx] = true;
+            q.push_back((sx, sy));
+
+            let mut reached_goal = false;
+            while let Some((gx, gy)) = q.pop_front() {
+                let wx = (gx as i32 - HALF) * STEP;
+                let wy = (gy as i32 - HALF) * STEP;
+                if (wx as f32).hypot(wy as f32) <= GOAL_R {
+                    reached_goal = true;
+                    break;
+                }
+                for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
+                    let nx = gx as i32 + dx;
+                    let ny = gy as i32 + dy;
+                    if nx < 0 || ny < 0 || nx >= GRID as i32 || ny >= GRID as i32 {
+                        continue;
+                    }
+                    let (ux, uy) = (nx as usize, ny as usize);
+                    if visited[uy * GRID + ux] {
+                        continue;
+                    }
+                    let nwx = ((nx - HALF) * STEP) as f32;
+                    let nwy = ((ny - HALF) * STEP) as f32;
+                    if point_is_free(lvl, nwx, nwy) {
+                        visited[uy * GRID + ux] = true;
+                        q.push_back((ux, uy));
+                    }
+                }
+            }
+            assert!(
+                reached_goal,
+                "Labyrinth Level {} is unreachable from start to goal!",
+                idx + 1
+            );
+        }
+    }
+
+    #[test]
+    fn near_zero_collision_never_produces_nan_or_inf() {
+        let mut app = LabyrinthApp::new();
+        app.bx = 10.02;
+        app.by = 10.0;
+        app.vx = -1.0;
+        app.vy = 0.0;
+        app.collide_point(10.0, 10.0, BALL_R + WALL_HT);
+        assert!(app.bx.is_finite() && app.by.is_finite());
+        assert!(app.vx.is_finite() && app.vy.is_finite());
+
+        // Exact zero offset too
+        app.bx = 10.0;
+        app.by = 10.0;
+        app.vx = 0.0;
+        app.vy = 0.0;
+        app.collide_point(10.0, 10.0, BALL_R + WALL_HT);
+        assert!(app.bx.is_finite() && app.by.is_finite());
     }
 }

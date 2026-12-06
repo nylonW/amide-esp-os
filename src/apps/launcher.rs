@@ -320,10 +320,11 @@ impl HoneycombLauncher {
         self.mini_min = clock_point(watch_b.x, watch_b.y, (r_scale * 82) / 100, min_deg);
         self.mini_sec = clock_point(watch_b.x, watch_b.y, (r_scale * 88) / 100, sec_deg);
 
-        // 5. Hit-test Tap against projected bubbles!
+        // 5. Hit-test Tap against projected bubbles (pick closest bubble center to tap)!
         if let InputEvent::Tap { x, y } = touch.event {
             let tx = x as i32;
             let ty = y as i32;
+            let mut best_hit: Option<(AppId, i32)> = None;
             for b in &self.projected {
                 if !b.visible {
                     continue;
@@ -331,11 +332,15 @@ impl HoneycombLauncher {
                 if let BubbleKind::App(id) = b.kind {
                     let dx = tx - b.x;
                     let dy = ty - b.y;
+                    let d2 = dx * dx + dy * dy;
                     let hit_r = b.radius + 8;
-                    if dx * dx + dy * dy <= hit_r * hit_r {
-                        return Some(id);
+                    if d2 <= hit_r * hit_r && best_hit.is_none_or(|(_, best_d2)| d2 < best_d2) {
+                        best_hit = Some((id, d2));
                     }
                 }
+            }
+            if let Some((id, _)) = best_hit {
+                return Some(id);
             }
         }
 

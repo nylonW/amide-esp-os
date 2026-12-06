@@ -260,7 +260,31 @@ pub fn draw_capsule_aa(
     let aby = (y1 - y0) as f32;
     let ab_len2 = abx * abx + aby * aby;
     if ab_len2 < 1.0 {
-        fill_circle_aa(canvas, x0, y0, (rf as i32).max(1), color);
+        let r_in = (rf - 0.65).max(0.0);
+        let r_out = rf + 0.75;
+        let r_in2 = r_in * r_in;
+        let r_out2 = r_out * r_out;
+        let inv_band = (alpha_max as f32) / (r_out2 - r_in2).max(0.5);
+        for y in cy0..=cy1 {
+            let dy = (y - y0) as f32;
+            let dy2 = dy * dy;
+            for x in cx0..=cx1 {
+                let dx = (x - x0) as f32;
+                let d2 = dx * dx + dy2;
+                if d2 <= r_in2 {
+                    if alpha_max >= 31 {
+                        canvas.set_px(x, y, color);
+                    } else {
+                        canvas.blend_px(x, y, color, alpha_max);
+                    }
+                } else if d2 < r_out2 {
+                    let a = ((r_out2 - d2) * inv_band) as u8;
+                    if a > 0 {
+                        canvas.blend_px(x, y, color, a.min(alpha_max));
+                    }
+                }
+            }
+        }
         return;
     }
 

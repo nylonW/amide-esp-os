@@ -3,6 +3,9 @@
 //! **AmideOS** (`amide-esp-os`) — Universal `#![no_std]` 60 FPS Rust operating system
 //! for ESP32 smart displays & embedded devices (starting with Waveshare ESP32-S3-Touch-AMOLED-1.75C).
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+extern crate std;
+
 pub mod apps;
 pub mod gfx;
 pub mod kernel;

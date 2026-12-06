@@ -297,3 +297,43 @@ fn fast_sqrt_f32(v: f32) -> f32 {
     let scaled = (v * 65536.0) as u32;
     (isqrt_u32(scaled) as f32) * (1.0 / 256.0)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertical_wall_3d_tare_detects_ten_degree_tilt() {
+        let mut app = LevelApp::new();
+        let mut svc = SystemServices::new();
+
+        // Hold watch vertically against a wall: ay = +1.0g, az = 0.0g
+        svc.imu_raw.ax = 0.0;
+        svc.imu_raw.ay = 1.0;
+        svc.imu_raw.az = 0.0;
+        for _ in 0..40 {
+            app.update(TouchFrame::default(), &svc);
+        }
+        // Tap bottom ZERO tare button
+        let tare_tap = TouchFrame {
+            event: InputEvent::Tap { x: 233, y: 400 },
+            ..Default::default()
+        };
+        app.update(tare_tap, &svc);
+        assert!(app.tared);
+        assert!(app.is_level, "expected level right after tare");
+
+        // Now tilt 10 degrees forward off the vertical wall (cos 10° = 0.9848, sin 10° = 0.1736)
+        svc.imu_raw.ay = 0.9848;
+        svc.imu_raw.az = 0.1736;
+        for _ in 0..40 {
+            app.update(TouchFrame::default(), &svc);
+        }
+        assert!(
+            !app.is_level && (app.deg_total - 10).abs() <= 1,
+            "expected ~10 deg tilt off vertical tare, got {} deg (is_level={})",
+            app.deg_total,
+            app.is_level
+        );
+    }
+}
