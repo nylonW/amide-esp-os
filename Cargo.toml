@@ -1,0 +1,24 @@
+[package]
+name = "amide-esp-os"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "AmideOS — Universal #![no_std] 60 FPS Rust OS for ESP32 smart displays & embedded devices"
+repository = "https://github.com/nylonW/amide-esp-os"
+keywords = ["esp32", "esp32-s3", "no-std", "embedded", "os"]
+categories = ["embedded", "no-std", "os"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+waveshare-175c-hal = { git = "https://github.com/nylonW/espsim" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.release-guest]
+inherits = "release"

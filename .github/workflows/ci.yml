@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-lint-and-60fps-gate:
+    name: Format, Clippy, WASM Build & 60 FPS Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout amide-esp-os
+        uses: actions/checkout@v4
+        with:
+          path: amide-esp-os
+
+      - name: Checkout espsim (HAL + 60 FPS deterministic simulator VM)
+        uses: actions/checkout@v4
+        with:
+          repository: nylonW/espsim
+          path: espsim
+
+      - name: Install Linux GUI system libraries (for espsim)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libssl-dev \
+            pkg-config
+
+      - name: Install Rust stable + wasm32 target + clippy + rustfmt
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            amide-esp-os -> target
+            espsim -> target
+
+      - name: Check formatting (rustfmt)
+        working-directory: amide-esp-os
+        run: cargo fmt -- --check
+
+      - name: Run Clippy on wasm32-unknown-unknown (-D warnings)
+        working-directory: amide-esp-os
+        run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+
+      - name: Build AmideOS #![no_std] WASM guest (release-guest)
+        working-directory: amide-esp-os
+        run: cargo build --target wasm32-unknown-unknown --profile release-guest
+
+      - name: Build espsim headless & GUI binary
+        working-directory: espsim
+        run: cargo build --release -p espsim
+
+      - name: Run 260-frame deterministic 60 FPS / 0-tear gate
+        working-directory: amide-esp-os
+        run: |
+          ../espsim/target/release/espsim run \
+            --wasm target/wasm32-unknown-unknown/release-guest/amide_esp_os.wasm \
+            --frames 260 \
+            --scenario scenarios/watch_60fps.json \
+            --screenshot-dir out/screenshots \
+            --report out/perf_report.json \
+            --assert-min-fps 58.0 \
+            --assert-max-tears 0
+
+      - name: Upload 60 FPS screenshots & telemetry report
+        uses: actions/upload-artifact@v4
+        with:
+          name: amide-esp-os-60fps-artifacts
+          path: amide-esp-os/out/

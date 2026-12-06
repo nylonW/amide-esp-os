@@ -1,0 +1,6 @@
+# Enforce authentic ESP32-S3R8 512 KB Internal SRAM limit on wasm32-unknown-unknown
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "link-arg=-zstack-size=32768",
+    "-C", "link-arg=--max-memory=524288",
+]

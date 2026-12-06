@@ -1,0 +1,125 @@
+{
+  "name": "amide_esp_os_60fps_suite",
+  "events": [
+    {
+      "frame": 4,
+      "action": { "type": "imu_pose", "pitch": 14.0, "roll": -18.0, "yaw": 0.0 }
+    },
+    {
+      "frame": 12,
+      "action": { "type": "screenshot", "name": "01_watchface_analog.png", "circular": true }
+    },
+    {
+      "frame": 14,
+      "action": { "type": "button_press", "button": "boot" }
+    },
+    {
+      "frame": 30,
+      "action": { "type": "screenshot", "name": "02_apple_watch_honeycomb.png", "circular": true }
+    },
+    {
+      "frame": 32,
+      "action": { "type": "tap", "x": 326, "y": 233, "duration_frames": 3 }
+    },
+    {
+      "frame": 40,
+      "action": { "type": "screenshot", "name": "03_settings_app.png", "circular": true }
+    },
+    {
+      "frame": 42,
+      "action": { "type": "tap", "x": 233, "y": 258, "duration_frames": 3 }
+    },
+    {
+      "frame": 48,
+      "action": { "type": "tap", "x": 120, "y": 104, "duration_frames": 3 }
+    },
+    {
+      "frame": 68,
+      "action": { "type": "tap", "x": 200, "y": 160, "duration_frames": 3 }
+    },
+    {
+      "frame": 92,
+      "action": { "type": "screenshot", "name": "08_wifi_manager.png", "circular": true }
+    },
+    {
+      "frame": 94,
+      "action": { "type": "tap", "x": 333, "y": 104, "duration_frames": 3 }
+    },
+    {
+      "frame": 100,
+      "action": { "type": "tap", "x": 100, "y": 156, "duration_frames": 3 }
+    },
+    {
+      "frame": 106,
+      "action": { "type": "tap", "x": 274, "y": 208, "duration_frames": 3 }
+    },
+    {
+      "frame": 114,
+      "action": { "type": "screenshot", "name": "09_wifi_keyboard.png", "circular": true }
+    },
+    {
+      "frame": 116,
+      "action": { "type": "button_press", "button": "boot" }
+    },
+    {
+      "frame": 120,
+      "action": { "type": "button_press", "button": "boot" }
+    },
+    {
+      "frame": 124,
+      "action": { "type": "button_press", "button": "boot" }
+    },
+    {
+      "frame": 138,
+      "action": { "type": "tap", "x": 280, "y": 314, "duration_frames": 3 }
+    },
+    {
+      "frame": 144,
+      "action": { "type": "tap", "x": 312, "y": 344, "duration_frames": 3 }
+    },
+    {
+      "frame": 158,
+      "action": { "type": "screenshot", "name": "04_timer_stopwatch.png", "circular": true }
+    },
+    {
+      "frame": 160,
+      "action": { "type": "button_press", "button": "boot" }
+    },
+    {
+      "frame": 174,
+      "action": { "type": "tap", "x": 186, "y": 314, "duration_frames": 3 }
+    },
+    {
+      "frame": 194,
+      "action": { "type": "screenshot", "name": "05_activity_rings.png", "circular": true }
+    },
+    {
+      "frame": 196,
+      "action": { "type": "button_press", "button": "boot" }
+    },
+    {
+      "frame": 210,
+      "action": { "type": "tap", "x": 140, "y": 233, "duration_frames": 3 }
+    },
+    {
+      "frame": 222,
+      "action": { "type": "screenshot", "name": "06_spirit_level.png", "circular": true }
+    },
+    {
+      "frame": 224,
+      "action": { "type": "button_press", "button": "boot" }
+    },
+    {
+      "frame": 238,
+      "action": { "type": "tap", "x": 186, "y": 152, "duration_frames": 3 }
+    },
+    {
+      "frame": 242,
+      "action": { "type": "imu_pose", "pitch": 20.0, "roll": 24.0, "yaw": 0.0 }
+    },
+    {
+      "frame": 256,
+      "action": { "type": "screenshot", "name": "07_marble_labyrinth.png", "circular": true }
+    }
+  ]
+}
